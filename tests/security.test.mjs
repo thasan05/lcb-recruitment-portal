@@ -21,6 +21,7 @@ const {
   isValidTokenFormat,
   sanitizeSpreadsheetCell,
   isTokenExpired,
+  getCandidates,
   getCandidateBySecureToken,
   MAX_IMPORT_ROWS,
 } = await import('../src/lib/db/index.ts');
@@ -127,11 +128,11 @@ describe('2. Candidate Private Link & Token Isolation', () => {
 
   it('should strictly validate token format with isValidTokenFormat', () => {
     // Valid 24-character hex
-    assert.equal(isValidTokenFormat('7a4d4952fe9312711ef13aa3'), true);
-    assert.equal(isValidTokenFormat('474b09ffbdbd714733896a04'), true);
+    assert.equal(isValidTokenFormat('89abcdef0123456789abcdef'), true);
+    assert.equal(isValidTokenFormat('0123456789abcdef01234567'), true);
 
-    // Valid legacy format
-    assert.equal(isValidTokenFormat('tok_lcb_tanvir_h_2026'), true);
+    // The old name-based format is no longer accepted
+    assert.equal(isValidTokenFormat('tok_lcb_sample_c_2026'), false, 'Old token format rejected');
 
     // Invalid / attack inputs MUST be rejected
     assert.equal(isValidTokenFormat(''), false, 'Empty token rejected');
@@ -155,21 +156,19 @@ describe('2. Candidate Private Link & Token Isolation', () => {
   });
 
   it('should resolve candidates only by strict exact token match and minimize exposed data', async () => {
-    // Use an exact seeded token from seed data
-    const validToken = '474b09ffbdbd714733896a04';
-    const candidate = await getCandidateBySecureToken(validToken);
+    const [sample] = await getCandidates();
+    const candidate = await getCandidateBySecureToken(sample.secure_token);
 
-    if (candidate) {
-      assert.ok(candidate.name, 'Candidate should have name');
-      assert.ok(candidate.status, 'Candidate should have status');
-      assert.ok(candidate.updated_at, 'Candidate should have updated_at');
+    assert.equal(candidate.name, sample.name, 'The exact token must find its candidate');
+    assert.ok(candidate.status, 'Candidate should have status');
+    assert.ok(candidate.updated_at, 'Candidate should have updated_at');
 
-      // Verify privacy minimization: no sensitive internal fields returned
-      assert.equal(candidate.id, undefined, 'Internal candidate UUID must NOT be exposed');
-      assert.equal(candidate.email, undefined, 'Candidate email must NOT be exposed');
-      assert.equal(candidate.phone, undefined, 'Candidate phone must NOT be exposed');
-      assert.equal(candidate.application_id, undefined, 'Internal Application ID must NOT be exposed');
+    // Verify privacy minimization: no sensitive internal fields returned
+    for (const field of ['id', 'email', 'phone', 'application_id', 'secure_token']) {
+      assert.equal(field in candidate, false, `${field} must NOT be exposed`);
     }
+
+    assert.equal(await getCandidateBySecureToken(generateSecureToken()), null, 'An unknown token must find nobody');
   });
 
   it('should correctly flag expired tokens beyond the 90-day threshold', () => {
@@ -203,7 +202,7 @@ describe('4. Email Security & XSS Prevention', () => {
     const result = await sendCandidateStatusEmail({
       toEmail: 'test.candidate@example.com',
       candidateName: maliciousName,
-      secureToken: '474b09ffbdbd714733896a04',
+      secureToken: '0123456789abcdef01234567',
       subject: 'Status Update ' + xssPayload,
       headline: 'Headline ' + xssPayload,
       customMessage: 'Message body with ' + xssPayload,
@@ -216,7 +215,7 @@ describe('4. Email Security & XSS Prevention', () => {
     const invalidResult = await sendCandidateStatusEmail({
       toEmail: 'not-an-email\r\nBcc: victim@example.com',
       candidateName: 'Test',
-      secureToken: '474b09ffbdbd714733896a04',
+      secureToken: '0123456789abcdef01234567',
     });
 
     assert.equal(invalidResult.success, false, 'Invalid recipient with CRLF must be rejected');

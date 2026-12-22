@@ -1,44 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { verifyAdminCredentials, generateSessionToken, ADMIN_COOKIE_NAME } from '@/lib/auth';
-
-// Simple in-memory rate limiter for login attempts (per-instance; see SECURITY_AUDIT_REPORT for production recommendations)
-const loginAttempts = new Map<string, { count: number; resetAt: number }>();
-const MAX_ATTEMPTS = 5;
-const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
-
-function getClientIp(req: NextRequest): string {
-  return (
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    req.headers.get('x-real-ip') ||
-    'unknown'
-  );
-}
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = loginAttempts.get(ip);
-
-  if (!entry || now > entry.resetAt) {
-    loginAttempts.set(ip, { count: 1, resetAt: now + WINDOW_MS });
-    return false;
-  }
-
-  entry.count++;
-  if (entry.count > MAX_ATTEMPTS) {
-    return true;
-  }
-  return false;
-}
-
-function clearRateLimit(ip: string): void {
-  loginAttempts.delete(ip);
-}
+import { getClientIp } from '@/lib/client-ip';
+import { clearLoginAttempts, isLoginRateLimited } from '@/lib/login-rate-limit';
 
 export async function POST(req: NextRequest) {
   const ip = getClientIp(req);
 
   // Rate limiting check
-  if (isRateLimited(ip)) {
+  if (await isLoginRateLimited(ip)) {
     return NextResponse.json(
       { error: 'Too many login attempts. Please try again later.' },
       { status: 429 }
@@ -92,7 +61,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Successful login — clear rate limiter and issue session
-    clearRateLimit(ip);
+    await clearLoginAttempts(ip);
 
     const token = generateSessionToken(username);
     const response = NextResponse.json({ success: true, message: 'Authenticated successfully' });

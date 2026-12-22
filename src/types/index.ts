@@ -86,6 +86,4 @@ export interface CandidatePublicView {
   created_at?: string;
   is_expired?: boolean;
   expired_at?: string;
-  canonicalToken?: string;
-  isLegacyToken?: boolean;
 }

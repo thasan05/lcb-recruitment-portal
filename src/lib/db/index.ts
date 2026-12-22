@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import { Candidate, CandidateStatus, CandidatePublicView, normalizeCandidateStatus } from '@/types';
-import { isSupabaseConfigured, supabaseAdmin } from '../supabase';
-import seedCandidatesRaw from './candidates-seed.json';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { supabaseAdmin } from '../supabase';
+import sampleCandidates from './sample-candidates.json';
 
 // Compact cryptographic token length: 24 hex characters (96 bits of entropy, unguessable, short & mobile-friendly)
 export const SECURE_TOKEN_LENGTH = 24;
@@ -16,12 +17,8 @@ export function generateSecureToken(): string {
  */
 export function isValidTokenFormat(token: string | undefined): boolean {
   if (!token) return false;
-  const clean = token.trim().toLowerCase();
-  // Modern canonical token: exactly 24 hexadecimal characters
-  if (/^[a-f0-9]{24}$/.test(clean)) return true;
-  // Legacy token format: tok_lcb_<alphanumeric_and_underscore>
-  if (/^tok_lcb_[a-z0-9_]{6,40}$/.test(clean)) return true;
-  return false;
+  // Exactly 24 hexadecimal characters, as made by generateSecureToken
+  return /^[a-f0-9]{24}$/.test(token.trim().toLowerCase());
 }
 
 /**
@@ -36,23 +33,12 @@ export function sanitizeSpreadsheetCell(value: string): string {
   return trimmed;
 }
 
-// Ensures a token is strictly a shortened 24-character random hex hash with ZERO names
-export function ensureHashedToken(token: string | undefined, id: string): string {
-  if (!token) {
-    return crypto.createHash('sha256').update('lcb_salt_token_' + id).digest('hex').slice(0, SECURE_TOKEN_LENGTH);
-  }
-  const clean = token.trim().toLowerCase();
-  // If token has names, prefixes (tok_), underscores, or non-hex characters
-  if (
-    clean.startsWith('tok_') ||
-    clean.includes('_') ||
-    !/^[a-f0-9]+$/.test(clean) ||
-    /rahim|tanvir|sadia|nusrat|mehedi|lcb|demo|test/i.test(clean)
-  ) {
-    return crypto.createHash('sha256').update('lcb_salt_token_' + id).digest('hex').slice(0, SECURE_TOKEN_LENGTH);
-  }
-  // If already a clean hex string of appropriate length, return first 24 characters
-  return clean.slice(0, SECURE_TOKEN_LENGTH);
+/**
+ * The candidate's stored token, or '' when there is none that works as a private link.
+ * Never makes one up: a new token has to be random and saved, see ensureCandidateToken.
+ */
+function readStoredToken(stored: unknown): string {
+  return typeof stored === 'string' && /^[a-f0-9]{24}$/.test(stored) ? stored : '';
 }
 
 // Token lifetime is 90 days to protect resources and cycle boundaries
@@ -66,27 +52,59 @@ export function isTokenExpired(createdAt?: string | null): boolean {
   return Date.now() - createdTime > TOKEN_EXPIRATION_MS;
 }
 
-// In-Memory fallback store attached to globalThis to ensure sharing across Next.js App Router server chunks
+// In-memory store for local development, attached to globalThis so that all Next.js server chunks share it
 const globalStore = globalThis as unknown as {
   __lcbCandidates?: Candidate[];
 };
 
-// Helper to normalize Supabase or seed row to Candidate interface
+/**
+ * Returns the Supabase client, or null when the in-memory development store should be used.
+ * Production has no fallback: without Supabase every read and write fails.
+ */
+function getDatabase(): SupabaseClient | null {
+  if (supabaseAdmin) return supabaseAdmin;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Candidate database is not configured. Set the Supabase environment variables.');
+  }
+  return null;
+}
+
+function getMemoryCandidates(): Candidate[] {
+  if (!globalStore.__lcbCandidates) {
+    globalStore.__lcbCandidates = sampleCandidates.map((sample, index) => {
+      const addedAt = new Date(Date.now() - index * 24 * 60 * 60 * 1000).toISOString();
+      return normalizeCandidateRow({
+        ...sample,
+        secure_token: generateSecureToken(),
+        created_at: addedAt,
+        updated_at: addedAt,
+      });
+    });
+  }
+  return globalStore.__lcbCandidates;
+}
+
+function databaseError(action: string, error: { code?: string; message: string }): Error {
+  console.error(`Supabase could not ${action}:`, error.code, error.message);
+  return new Error(`Could not ${action}.`);
+}
+
+// Helper to normalize a Supabase or sample row to the Candidate interface.
+// full_name and last_updated are the columns this app writes, so they win over the name and updated_at copies.
 function normalizeCandidateRow(row: Record<string, unknown>): Candidate {
-  const nameVal = (row.name ?? row.full_name ?? 'Candidate') as string;
+  const nameVal = (row.full_name ?? row.name ?? 'Candidate') as string;
   const emailVal = (row.email ?? '') as string;
   const statusVal = (row.status ?? 'decision_pending') as string;
-  const tokenVal = (row.secure_token ?? '') as string;
   const idVal = (row.id ?? '') as string;
   const createdAtVal = (row.created_at ?? row.application_date ?? new Date().toISOString()) as string;
-  const updatedAtVal = (row.updated_at ?? row.last_updated ?? new Date().toISOString()) as string;
+  const updatedAtVal = (row.last_updated ?? row.updated_at ?? new Date().toISOString()) as string;
 
   return {
     id: idVal,
     name: sanitizeSpreadsheetCell(nameVal).slice(0, 100),
     email: emailVal.trim().toLowerCase().slice(0, 254),
     status: normalizeCandidateStatus(statusVal),
-    secure_token: ensureHashedToken(tokenVal, idVal),
+    secure_token: readStoredToken(row.secure_token),
     email_sent: Boolean(row.email_sent),
     email_sent_at: (row.email_sent_at as string | null) || null,
     created_at: createdAtVal,
@@ -94,77 +112,30 @@ function normalizeCandidateRow(row: Record<string, unknown>): Candidate {
   };
 }
 
-if (!globalStore.__lcbCandidates) {
-  const seeded = (seedCandidatesRaw as unknown as Record<string, unknown>[]).map((row) => normalizeCandidateRow(row));
-  globalStore.__lcbCandidates = seeded;
-}
-
-const memoryCandidates: Candidate[] = globalStore.__lcbCandidates;
-
-// Proactively sanitize all existing memory candidate tokens to guarantee 24-character hex format with ZERO names
-for (const cand of memoryCandidates) {
-  cand.secure_token = ensureHashedToken(cand.secure_token, cand.id);
-}
-
 export async function getCandidates(searchQuery?: string): Promise<Candidate[]> {
-  const candidatesMap = new Map<string, Candidate>();
-  let fetchedFromSupabase = false;
-
   // Sanitize search query to prevent PostgREST injection via commas or parentheses
   const sanitizedSearch = searchQuery
     ? searchQuery.trim().toLowerCase().replace(/[^a-z0-9@._\s-]/g, '').slice(0, 50)
     : undefined;
 
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      let query = supabaseAdmin
-        .from('candidates')
-        .select('*')
-        .order('created_at', { ascending: false });
+  const db = getDatabase();
+  let list: Candidate[];
 
-      if (sanitizedSearch) {
-        const q = `%${sanitizedSearch}%`;
-        query = query.or(`name.ilike.${q},email.ilike.${q},full_name.ilike.${q}`);
-      }
+  if (db) {
+    let query = db.from('candidates').select('*').order('created_at', { ascending: false });
 
-      const { data, error } = await query;
-      if (!error && data) {
-        fetchedFromSupabase = true;
-        for (const row of data) {
-          const c = normalizeCandidateRow(row);
-          candidatesMap.set(c.id, c);
-        }
-      } else if (error) {
-        console.warn('Supabase query error:', error.message);
-      }
-    } catch (err) {
-      console.warn('Supabase connection failed:', err);
-    }
-  }
-
-  // If Supabase is configured and connected, return Supabase candidates directly
-  if (fetchedFromSupabase) {
-    let list = Array.from(candidatesMap.values());
     if (sanitizedSearch) {
-      list = list.filter(
-        (c) => c.name.toLowerCase().includes(sanitizedSearch) || c.email.toLowerCase().includes(sanitizedSearch)
-      );
+      const q = `%${sanitizedSearch}%`;
+      query = query.or(`email.ilike.${q},full_name.ilike.${q}`);
     }
-    return list.sort(
-      (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-    );
+
+    const { data, error } = await query;
+    if (error) throw databaseError('load candidates', error);
+    list = data.map((row) => normalizeCandidateRow(row));
+  } else {
+    list = getMemoryCandidates().map((c) => ({ ...c }));
   }
 
-  // Fallback to memory candidates only when Supabase is not connected
-  for (const c of memoryCandidates) {
-    const sanitizedCandidate: Candidate = {
-      ...c,
-      secure_token: ensureHashedToken(c.secure_token, c.id),
-    };
-    candidatesMap.set(c.id, sanitizedCandidate);
-  }
-
-  let list = Array.from(candidatesMap.values());
   if (sanitizedSearch) {
     list = list.filter(
       (c) => c.name.toLowerCase().includes(sanitizedSearch) || c.email.toLowerCase().includes(sanitizedSearch)
@@ -179,28 +150,41 @@ export async function getCandidates(searchQuery?: string): Promise<Candidate[]> 
 export async function getCandidateById(id: string): Promise<Candidate | null> {
   if (!id || typeof id !== 'string' || id.length > 64) return null;
 
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('candidates')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
-      if (!error && data) {
-        return normalizeCandidateRow(data);
-      }
-    } catch (err) {
-      console.warn('Supabase getCandidateById failed:', err);
-    }
+  const db = getDatabase();
+  if (db) {
+    const { data, error } = await db.from('candidates').select('*').eq('id', id).maybeSingle();
+    if (error) throw databaseError('load the candidate', error);
+    return data ? normalizeCandidateRow(data) : null;
   }
 
-  const found = memoryCandidates.find((c) => c.id === id);
-  return found
-    ? {
-        ...found,
-        secure_token: ensureHashedToken(found.secure_token, found.id),
-      }
-    : null;
+  const found = getMemoryCandidates().find((c) => c.id === id);
+  return found ? { ...found } : null;
+}
+
+/**
+ * Loads a candidate who is about to be sent their private link. If the stored token is missing or in an
+ * old format, a new random one is saved first.
+ */
+export async function ensureCandidateToken(id: string): Promise<Candidate | null> {
+  const candidate = await getCandidateById(id);
+  if (!candidate || candidate.secure_token) return candidate;
+
+  const token = generateSecureToken();
+  const db = getDatabase();
+  if (db) {
+    const { data, error } = await db
+      .from('candidates')
+      .update({ secure_token: token })
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    if (error) throw databaseError('save a new private link', error);
+    return data ? normalizeCandidateRow(data) : null;
+  }
+
+  const stored = getMemoryCandidates().find((c) => c.id === id);
+  if (stored) stored.secure_token = token;
+  return { ...candidate, secure_token: token };
 }
 
 /**
@@ -221,16 +205,12 @@ export async function getCandidateBySecureToken(
 
   const cleanToken = token.trim().toLowerCase();
 
-  const toPublicView = (
-    row: Candidate | Record<string, unknown>,
-    canonicalToken: string,
-    isLegacyToken: boolean
-  ): CandidatePublicView => {
+  const toPublicView = (row: Candidate | Record<string, unknown>): CandidatePublicView => {
     const raw = row as Record<string, unknown>;
     const createdAt = (raw.created_at ?? raw.application_date ?? raw.date_added) as string | undefined;
-    const nameVal = (raw.name ?? raw.full_name ?? 'Candidate') as string;
+    const nameVal = (raw.full_name ?? raw.name ?? 'Candidate') as string;
     const statusVal = (raw.status ?? 'decision_pending') as string;
-    const updatedAtVal = (raw.updated_at ?? raw.last_updated ?? new Date().toISOString()) as string;
+    const updatedAtVal = (raw.last_updated ?? raw.updated_at ?? new Date().toISOString()) as string;
     const expired = isTokenExpired(createdAt);
     const expiredAt = createdAt
       ? new Date(new Date(createdAt).getTime() + TOKEN_EXPIRATION_MS).toISOString()
@@ -243,43 +223,22 @@ export async function getCandidateBySecureToken(
       created_at: createdAt || undefined,
       is_expired: expired,
       expired_at: expiredAt,
-      canonicalToken,
-      isLegacyToken,
     };
   };
 
-  // 1. Query Supabase FIRST using EXACT token match
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const { data: matchedRow, error } = await supabaseAdmin
-        .from('candidates')
-        .select('*')
-        .eq('secure_token', cleanToken)
-        .maybeSingle();
-
-      if (!error && matchedRow) {
-        const canonical = ensureHashedToken(matchedRow.secure_token, matchedRow.id);
-        const isExactCanonical = cleanToken === canonical && /^[a-f0-9]{24}$/.test(cleanToken);
-        return toPublicView(matchedRow, canonical, !isExactCanonical);
-      }
-    } catch (err) {
-      console.warn('Supabase exact token lookup failed:', err);
-    }
+  const db = getDatabase();
+  if (db) {
+    const { data: matchedRow, error } = await db
+      .from('candidates')
+      .select('*')
+      .eq('secure_token', cleanToken)
+      .maybeSingle();
+    if (error) throw databaseError('look up a private link', error);
+    return matchedRow ? toPublicView(matchedRow) : null;
   }
 
-  // 2. Check in-memory store using STRICT EXACT MATCH ONLY
-  for (const c of memoryCandidates) {
-    const raw = (c.secure_token || '').toLowerCase().trim();
-    const canonical = ensureHashedToken(c.secure_token, c.id).toLowerCase().trim();
-
-    // STRICT EXACT MATCH ONLY
-    if (raw === cleanToken || canonical === cleanToken) {
-      const isExactCanonical = cleanToken === canonical && /^[a-f0-9]{24}$/.test(cleanToken);
-      return toPublicView(c, canonical, !isExactCanonical);
-    }
-  }
-
-  return null;
+  const found = getMemoryCandidates().find((c) => c.secure_token === cleanToken);
+  return found ? toPublicView(found) : null;
 }
 
 export async function updateCandidateDetails(
@@ -297,76 +256,30 @@ export async function updateCandidateDetails(
   const cleanEmail = updates.email ? updates.email.trim().toLowerCase().slice(0, 254) : undefined;
   const normStatus = updates.status ? normalizeCandidateStatus(updates.status) : undefined;
 
-  // 1. Update memory store
-  let idx = memoryCandidates.findIndex((c) => c.id === id);
-  if (idx === -1 && cleanEmail) {
-    idx = memoryCandidates.findIndex((c) => c.email.toLowerCase() === cleanEmail);
+  const db = getDatabase();
+  if (db) {
+    const patchObj: Record<string, unknown> = { last_updated: now };
+    if (cleanName) patchObj.full_name = cleanName;
+    if (cleanEmail) patchObj.email = cleanEmail;
+    if (normStatus) patchObj.status = normStatus;
+
+    const { data, error } = await db
+      .from('candidates')
+      .update(patchObj)
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    if (error) throw databaseError('update the candidate', error);
+    return data ? normalizeCandidateRow(data) : null;
   }
 
-  let updatedCandidate: Candidate | null = null;
-
-  if (idx !== -1) {
-    memoryCandidates[idx] = {
-      ...memoryCandidates[idx],
-      ...(cleanName ? { name: cleanName } : {}),
-      ...(cleanEmail ? { email: cleanEmail } : {}),
-      ...(normStatus ? { status: normStatus } : {}),
-      updated_at: now,
-    };
-    updatedCandidate = memoryCandidates[idx];
-  } else {
-    const existing = await getCandidateById(id);
-    if (existing) {
-      updatedCandidate = {
-        ...existing,
-        ...(cleanName ? { name: cleanName } : {}),
-        ...(cleanEmail ? { email: cleanEmail } : {}),
-        ...(normStatus ? { status: normStatus } : {}),
-        updated_at: now,
-      };
-      memoryCandidates.unshift(updatedCandidate);
-    }
-  }
-
-  // 2. Persist to Supabase if configured
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const patchObj: Record<string, unknown> = { last_updated: now };
-      if (cleanName) patchObj.full_name = cleanName;
-      if (cleanEmail) patchObj.email = cleanEmail;
-      if (normStatus) patchObj.status = normStatus;
-
-      let { data, error } = await supabaseAdmin
-        .from('candidates')
-        .update(patchObj)
-        .eq('id', id)
-        .select('*')
-        .maybeSingle();
-
-      if ((!data || error) && cleanEmail) {
-        const emailUpdate = await supabaseAdmin
-          .from('candidates')
-          .update(patchObj)
-          .eq('email', cleanEmail)
-          .select('*')
-          .maybeSingle();
-        if (!emailUpdate.error && emailUpdate.data) {
-          data = emailUpdate.data;
-          error = null;
-        }
-      }
-
-      if (!error && data) {
-        const norm = normalizeCandidateRow(data);
-        norm.updated_at = now;
-        return norm;
-      }
-    } catch (err) {
-      console.warn('Supabase candidate update failed:', err);
-    }
-  }
-
-  return updatedCandidate;
+  const stored = getMemoryCandidates().find((c) => c.id === id);
+  if (!stored) return null;
+  if (cleanName) stored.name = cleanName;
+  if (cleanEmail) stored.email = cleanEmail;
+  if (normStatus) stored.status = normStatus;
+  stored.updated_at = now;
+  return { ...stored };
 }
 
 export async function updateCandidateStatus(
@@ -388,7 +301,32 @@ export async function createCandidate(data: {
   const now = new Date().toISOString();
   const newId = crypto.randomUUID();
 
-  let newCand: Candidate = {
+  const db = getDatabase();
+  if (db) {
+    const { data: inserted, error } = await db
+      .from('candidates')
+      .insert({
+        id: newId,
+        application_id: 'LCB-2026-' + newId.slice(0, 8).toUpperCase(),
+        full_name: cleanName,
+        email: cleanEmail,
+        phone: 'N/A',
+        position: 'Applicant',
+        department: 'General',
+        campaign: 'LCB Central Team Recruitment — 2026',
+        status,
+        secure_token: token,
+        application_date: now,
+        last_updated: now,
+        created_at: now,
+      })
+      .select('*')
+      .single();
+    if (error) throw databaseError('add the candidate', error);
+    return normalizeCandidateRow(inserted);
+  }
+
+  const newCand: Candidate = {
     id: newId,
     name: cleanName,
     email: cleanEmail,
@@ -399,81 +337,42 @@ export async function createCandidate(data: {
     created_at: now,
     updated_at: now,
   };
-
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const appId = 'LCB-2026-' + Math.floor(1000 + Math.random() * 9000);
-      const { data: supaData, error: supaErr } = await supabaseAdmin
-        .from('candidates')
-        .insert({
-          id: newId,
-          application_id: appId,
-          full_name: cleanName,
-          email: cleanEmail,
-          phone: 'N/A',
-          position: 'Applicant',
-          department: 'General',
-          campaign: 'LCB Central Team Recruitment — 2026',
-          status,
-          secure_token: token,
-          application_date: now,
-          last_updated: now,
-          created_at: now,
-        })
-        .select('*')
-        .maybeSingle();
-
-      if (!supaErr && supaData) {
-        newCand = normalizeCandidateRow(supaData);
-      }
-    } catch (err: unknown) {
-      console.warn('Supabase createCandidate failed:', err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  memoryCandidates.unshift(newCand);
-  return newCand;
+  getMemoryCandidates().unshift(newCand);
+  return { ...newCand };
 }
 
+/**
+ * Records that the status email went out. The email has already left at this point, so a database
+ * error is logged and returns null instead of failing the request.
+ */
 export async function markEmailSent(id: string): Promise<Candidate | null> {
   const now = new Date().toISOString();
 
-  const idx = memoryCandidates.findIndex((c) => c.id === id);
-  if (idx !== -1) {
-    memoryCandidates[idx] = {
-      ...memoryCandidates[idx],
-      email_sent: true,
-      email_sent_at: now,
-      updated_at: now,
-    };
-  }
-
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('candidates')
-        .update({
-          email_sent: true,
-          email_sent_at: now,
-          last_updated: now,
-        })
-        .eq('id', id)
-        .select('*')
-        .maybeSingle();
-
-      if (!error && data) {
-        return normalizeCandidateRow(data);
-      }
-    } catch (err) {
-      console.warn('Supabase markEmailSent failed:', err);
+  const db = getDatabase();
+  if (db) {
+    const { data, error } = await db
+      .from('candidates')
+      .update({
+        email_sent: true,
+        email_sent_at: now,
+        last_updated: now,
+      })
+      .eq('id', id)
+      .select('*')
+      .maybeSingle();
+    if (error) {
+      console.error('Supabase could not mark the email as sent:', error.code, error.message);
+      return null;
     }
+    return data ? normalizeCandidateRow(data) : null;
   }
 
-  if (idx !== -1) {
-    return { ...memoryCandidates[idx] };
-  }
-
-  return null;
+  const stored = getMemoryCandidates().find((c) => c.id === id);
+  if (!stored) return null;
+  stored.email_sent = true;
+  stored.email_sent_at = now;
+  stored.updated_at = now;
+  return { ...stored };
 }
 
 export interface ImportResult {
@@ -492,6 +391,7 @@ export async function importCandidates(
     throw new Error(`Exceeded maximum allowed import count of ${MAX_IMPORT_ROWS} candidates per batch.`);
   }
 
+  const db = getDatabase();
   let inserted = 0;
   let updated = 0;
   const errors: string[] = [];
@@ -505,37 +405,28 @@ export async function importCandidates(
       continue;
     }
 
-    let savedToSupabase = false;
     const token = generateSecureToken();
     const now = new Date().toISOString();
 
-    if (isSupabaseConfigured() && supabaseAdmin) {
-      try {
-        const { data: existing } = await supabaseAdmin
-          .from('candidates')
-          .select('id, secure_token, status')
-          .ilike('email', cleanEmail)
-          .maybeSingle();
+    if (db) {
+      // % and _ are wildcards in ilike, and _ is common in email addresses
+      const { data: matches, error: findError } = await db
+        .from('candidates')
+        .select('id')
+        .ilike('email', cleanEmail.replace(/[\\%_]/g, '\\$&'))
+        .limit(1);
+      if (findError) throw databaseError('import candidates', findError);
 
-        if (existing) {
-          const { error: updErr } = await supabaseAdmin
+      const existing = matches[0];
+      const newId = crypto.randomUUID();
+      const { error } = existing
+        ? await db
             .from('candidates')
-            .update({
-              full_name: cleanName,
-              last_updated: now,
-            })
-            .eq('id', existing.id);
-
-          if (!updErr) {
-            savedToSupabase = true;
-            updated++;
-          }
-        } else {
-          const newId = crypto.randomUUID();
-          const appId = 'LCB-2026-' + newId.slice(0, 8).toUpperCase();
-          const insertPayload: Record<string, unknown> = {
+            .update({ full_name: cleanName, last_updated: now })
+            .eq('id', existing.id)
+        : await db.from('candidates').insert({
             id: newId,
-            application_id: appId,
+            application_id: 'LCB-2026-' + newId.slice(0, 8).toUpperCase(),
             full_name: cleanName,
             email: cleanEmail,
             phone: 'N/A',
@@ -547,32 +438,26 @@ export async function importCandidates(
             application_date: now,
             last_updated: now,
             created_at: now,
-          };
+          });
 
-          const { error: insErr } = await supabaseAdmin.from('candidates').insert(insertPayload);
-          if (!insErr) {
-            savedToSupabase = true;
-            inserted++;
-          }
-        }
-      } catch (err: unknown) {
-        console.warn('Supabase import caught error:', err instanceof Error ? err.message : String(err));
+      if (error) {
+        console.error('Supabase could not save an imported row:', error.code, error.message);
+        errors.push(`Could not save ${cleanEmail}.`);
+      } else if (existing) {
+        updated++;
+      } else {
+        inserted++;
       }
+      continue;
     }
 
-    // Update in-memory record
-    const existingIdx = memoryCandidates.findIndex(
-      (c) => c.email.toLowerCase() === cleanEmail
-    );
-    if (existingIdx !== -1) {
-      memoryCandidates[existingIdx] = {
-        ...memoryCandidates[existingIdx],
-        name: cleanName,
-        updated_at: now,
-      };
-      if (!savedToSupabase) updated++;
+    const stored = getMemoryCandidates().find((c) => c.email.toLowerCase() === cleanEmail);
+    if (stored) {
+      stored.name = cleanName;
+      stored.updated_at = now;
+      updated++;
     } else {
-      memoryCandidates.unshift({
+      getMemoryCandidates().unshift({
         id: crypto.randomUUID(),
         name: cleanName,
         email: cleanEmail,
@@ -583,7 +468,7 @@ export async function importCandidates(
         created_at: now,
         updated_at: now,
       });
-      if (!savedToSupabase) inserted++;
+      inserted++;
     }
   }
 
@@ -598,74 +483,53 @@ export async function importCandidates(
 export async function deleteCandidate(id: string): Promise<boolean> {
   if (!id || typeof id !== 'string') return false;
 
-  const idx = memoryCandidates.findIndex((c) => c.id === id);
-  if (idx !== -1) {
-    memoryCandidates.splice(idx, 1);
+  const db = getDatabase();
+  if (db) {
+    const { error } = await db.from('candidates').delete().eq('id', id);
+    if (error) throw databaseError('delete the candidate', error);
+    return true;
   }
 
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const { error } = await supabaseAdmin.from('candidates').delete().eq('id', id);
-      if (!error) return true;
-    } catch (err) {
-      console.warn('Supabase deleteCandidate failed:', err);
-    }
-  }
-
-  return idx !== -1;
+  const store = getMemoryCandidates();
+  const idx = store.findIndex((c) => c.id === id);
+  if (idx === -1) return false;
+  store.splice(idx, 1);
+  return true;
 }
 
 export async function resetAllCandidates(): Promise<{ success: boolean; count: number }> {
-  const count = memoryCandidates.length;
-  // Clear in-memory array completely
-  memoryCandidates.splice(0, memoryCandidates.length);
-
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const { error } = await supabaseAdmin
-        .from('candidates')
-        .delete()
-        .neq('id', '00000000-0000-0000-0000-000000000000');
-
-      if (error) {
-        console.warn('Supabase reset candidates notice:', error.message);
-      }
-    } catch (err: unknown) {
-      console.warn('Supabase reset caught error:', err instanceof Error ? err.message : String(err));
-    }
+  const db = getDatabase();
+  if (db) {
+    const { data, error } = await db
+      .from('candidates')
+      .delete()
+      .neq('id', '00000000-0000-0000-0000-000000000000')
+      .select('id');
+    if (error) throw databaseError('reset the candidate list', error);
+    return { success: true, count: data.length };
   }
 
+  const count = getMemoryCandidates().splice(0).length;
   return { success: true, count };
 }
 
 export async function purgeExpiredCandidates(days = TOKEN_EXPIRATION_DAYS): Promise<{ count: number }> {
   const thresholdTime = Date.now() - days * 24 * 60 * 60 * 1000;
-  const thresholdIso = new Date(thresholdTime).toISOString();
-  let count = 0;
 
-  for (let i = memoryCandidates.length - 1; i >= 0; i--) {
-    const item = memoryCandidates[i];
-    if (new Date(item.created_at).getTime() < thresholdTime) {
-      memoryCandidates.splice(i, 1);
-      count++;
-    }
+  const db = getDatabase();
+  if (db) {
+    const { data, error } = await db
+      .from('candidates')
+      .delete()
+      .lt('created_at', new Date(thresholdTime).toISOString())
+      .select('id');
+    if (error) throw databaseError('remove expired candidates', error);
+    return { count: data.length };
   }
 
-  if (isSupabaseConfigured() && supabaseAdmin) {
-    try {
-      const { data, error } = await supabaseAdmin
-        .from('candidates')
-        .delete()
-        .lt('created_at', thresholdIso)
-        .select('id');
-
-      if (!error && data) {
-        count = Math.max(count, data.length);
-      }
-    } catch (err: unknown) {
-      console.warn('Supabase purge caught error:', err instanceof Error ? err.message : String(err));
-    }
-  }
-
+  const store = getMemoryCandidates();
+  const kept = store.filter((c) => !(new Date(c.created_at).getTime() < thresholdTime));
+  const count = store.length - kept.length;
+  store.splice(0, store.length, ...kept);
   return { count };
 }

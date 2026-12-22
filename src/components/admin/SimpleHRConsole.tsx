@@ -34,6 +34,7 @@ import { formatLastUpdated } from '@/lib/date-format';
 export function SimpleHRConsole() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [search, setSearch] = useState('');
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -95,12 +96,13 @@ export function SimpleHRConsole() {
     }
   };
 
-  const handleBatchCandidateUpdated = (updatedId: string) => {
+  const handleBatchCandidateUpdated = (updatedId: string, secureToken?: string) => {
     setCandidates((prev) =>
       prev.map((c) =>
         c.id === updatedId
           ? {
               ...c,
+              secure_token: secureToken || c.secure_token,
               email_sent: true,
               email_sent_at: new Date().toISOString(),
             }
@@ -146,11 +148,13 @@ export function SimpleHRConsole() {
           return;
         }
         const data = await res.json();
-        if (!ignore && data.candidates) {
-          setCandidates(data.candidates);
+        if (!ignore) {
+          if (data.candidates) setCandidates(data.candidates);
+          setLoadFailed(!res.ok);
         }
       } catch (err) {
         console.error('Failed to load candidates:', err);
+        if (!ignore) setLoadFailed(true);
       } finally {
         if (!ignore) {
           setLoading(false);
@@ -464,7 +468,7 @@ export function SimpleHRConsole() {
       } else {
         setImportMessage({
           type: 'success',
-          text: `Success: Imported ${best.candidates.length} candidate(s) from sheet "${best.sheetName}" (${resData.result.inserted} newly added, ${resData.result.updated} updated). All new candidates default to 'Decision Pending'. [Columns used: ${best.detectedEmailHeader} & ${best.detectedNameHeader}]`,
+          text: `Success: Imported ${best.candidates.length} candidate(s) from sheet "${best.sheetName}" (${resData.result.inserted} newly added, ${resData.result.updated} updated${resData.result.errors.length > 0 ? `, ${resData.result.errors.length} could not be saved` : ''}). All new candidates default to 'Decision Pending'. [Columns used: ${best.detectedEmailHeader} & ${best.detectedNameHeader}]`,
         });
         loadCandidates();
       }
@@ -628,12 +632,13 @@ export function SimpleHRConsole() {
   };
 
   // Callback when email is successfully sent
-  const handleEmailSent = (candidateId: string, isSimulated: boolean) => {
+  const handleEmailSent = (candidateId: string, isSimulated: boolean, secureToken?: string) => {
     setCandidates((prev) =>
       prev.map((c) =>
         c.id === candidateId
           ? {
               ...c,
+              secure_token: secureToken || c.secure_token,
               email_sent: true,
               email_sent_at: new Date().toISOString(),
             }
@@ -652,16 +657,10 @@ export function SimpleHRConsole() {
     }
   };
 
-  // Helper to ensure clean shortened 24-character token
-  const getCleanToken = (token: string) => {
-    return (token || '').trim().slice(0, 24);
-  };
-
   // Copy private URL helper
   const handleCopyLink = (token: string, id: string) => {
     const origin = window.location.origin;
-    const cleanToken = getCleanToken(token);
-    const url = `${origin}/status/${cleanToken}`;
+    const url = `${origin}/status/${token}`;
     navigator.clipboard.writeText(url);
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
@@ -897,6 +896,12 @@ export function SimpleHRConsole() {
                       Loading candidates...
                     </td>
                   </tr>
+                ) : loadFailed ? (
+                  <tr>
+                    <td colSpan={5} className="py-12 text-center text-rose-300">
+                      Could not load candidates from the database. Reload the page, and if this stays, check the Supabase settings.
+                    </td>
+                  </tr>
                 ) : candidates.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-12 text-center text-slate-500">
@@ -917,26 +922,37 @@ export function SimpleHRConsole() {
                         <td className="py-4 px-4 sm:px-6 font-medium text-white">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-semibold text-white mr-1">{candidate.name}</span>
-                            <button
-                              onClick={() => handleCopyLink(candidate.secure_token, candidate.id)}
-                              title="Copy candidate's private tracking link"
-                              className="p-1 rounded text-slate-500 hover:text-cyan-400 transition-colors"
-                            >
-                              {copiedId === candidate.id ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                            <a
-                              href={`/status/${getCleanToken(candidate.secure_token)}`}
-                              target="_blank"
-                              rel="noreferrer"
-                              title="Preview candidate status page"
-                              className="p-1 rounded text-slate-500 hover:text-cyan-400 transition-colors"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
+                            {candidate.secure_token ? (
+                              <>
+                                <button
+                                  onClick={() => handleCopyLink(candidate.secure_token, candidate.id)}
+                                  title="Copy candidate's private tracking link"
+                                  className="p-1 rounded text-slate-500 hover:text-cyan-400 transition-colors"
+                                >
+                                  {copiedId === candidate.id ? (
+                                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                <a
+                                  href={`/status/${candidate.secure_token}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title="Preview candidate status page"
+                                  className="p-1 rounded text-slate-500 hover:text-cyan-400 transition-colors"
+                                >
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </a>
+                              </>
+                            ) : (
+                              <span
+                                title="A new private link is created when you send this candidate an email"
+                                className="text-[10px] text-slate-500"
+                              >
+                                No link yet
+                              </span>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleOpenEditCandidate(candidate)}

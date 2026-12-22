@@ -57,10 +57,9 @@ export function CandidateFormModal({
   if (!isOpen) return null;
 
   const handleCopyLink = () => {
-    if (!candidate) return;
+    if (!candidate?.secure_token) return;
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const cleanToken = (candidate.secure_token || '').slice(0, 24);
-    navigator.clipboard.writeText(`${origin}/status/${cleanToken}`);
+    navigator.clipboard.writeText(`${origin}/status/${candidate.secure_token}`);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -237,7 +236,7 @@ export function CandidateFormModal({
           </div>
 
           {/* Token link preview (if editing) */}
-          {isEditing && candidate && (
+          {isEditing && candidate?.secure_token && (
             <div className="p-3.5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-1.5">
               <div className="flex items-center justify-between text-[11px] text-slate-400">
                 <span>Private Tracking URL:</span>
@@ -260,7 +259,7 @@ export function CandidateFormModal({
                 </button>
               </div>
               <div className="font-mono text-[11px] text-slate-300 truncate">
-                /status/{(candidate.secure_token || '').slice(0, 24)}
+                /status/{candidate.secure_token}
               </div>
             </div>
           )}
