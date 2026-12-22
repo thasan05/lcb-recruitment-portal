@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useRef, useEffect } from 'react';
-import * as XLSX from 'xlsx';
 import { Candidate, CandidateStatus, STATUS_CONFIG } from '@/types';
 import {
   Upload,
@@ -30,6 +29,7 @@ import { CandidateFormModal } from '@/components/admin/CandidateFormModal';
 import { DeleteCandidateModal } from '@/components/admin/DeleteCandidateModal';
 import { BatchEmailModal } from '@/components/admin/BatchEmailModal';
 import { formatLastUpdated } from '@/lib/date-format';
+import { readSpreadsheet } from '@/lib/spreadsheet';
 
 export function SimpleHRConsole() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -182,10 +182,12 @@ export function SimpleHRConsole() {
     }
 
     const lowerName = file.name.toLowerCase();
-    if (!lowerName.endsWith('.xlsx') && !lowerName.endsWith('.xls') && !lowerName.endsWith('.csv')) {
+    if (!lowerName.endsWith('.xlsx') && !lowerName.endsWith('.csv')) {
       setImportMessage({
         type: 'error',
-        text: 'Invalid file format. Only .xlsx, .xls, and .csv files are supported.',
+        text: lowerName.endsWith('.xls')
+          ? 'Old .xls files are not supported. Open the file in Excel or Google Sheets, save it as .xlsx or .csv, and upload that.'
+          : 'Invalid file format. Only .xlsx and .csv files are supported.',
       });
       return;
     }
@@ -195,9 +197,9 @@ export function SimpleHRConsole() {
 
     try {
       const dataBuffer = await file.arrayBuffer();
-      const workbook = XLSX.read(dataBuffer, { type: 'array' });
+      const sheets = await readSpreadsheet(file.name, dataBuffer);
 
-      if (!workbook.SheetNames || workbook.SheetNames.length === 0) {
+      if (sheets.length === 0) {
         setImportMessage({ type: 'error', text: 'The uploaded file contains no sheets or readable data.' });
         setImporting(false);
         return;
@@ -270,18 +272,8 @@ export function SimpleHRConsole() {
       const sheetResults: SheetCandidateParseResult[] = [];
 
       // Scan each sheet in the workbook to handle multi-tab Google Sheets or Excel files
-      for (const sheetName of workbook.SheetNames) {
-        const worksheet = workbook.Sheets[sheetName];
-        if (!worksheet) continue;
-
-        // Convert to 2D array of rows
-        const rawGrid: unknown[][] = XLSX.utils.sheet_to_json(worksheet, {
-          header: 1,
-          blankrows: false,
-          defval: '',
-        });
-
-        if (!rawGrid || rawGrid.length === 0) continue;
+      for (const { name: sheetName, rows: rawGrid } of sheets) {
+        if (rawGrid.length === 0) continue;
 
         // 1. Attempt to find the header row among the first 15 rows
         let headerRowIdx = -1;
@@ -441,7 +433,7 @@ export function SimpleHRConsole() {
       if (sheetResults.length === 0) {
         setImportMessage({
           type: 'error',
-          text: `Could not identify candidate data in the uploaded file. Scanned sheet(s): [${workbook.SheetNames.join(', ')}]. Please ensure your file has valid email addresses and candidate names (e.g. columns 'Username' or 'Email', and 'Full Name').`,
+          text: `Could not identify candidate data in the uploaded file. Scanned sheet(s): [${sheets.map((sheet) => sheet.name).join(', ')}]. Please ensure your file has valid email addresses and candidate names (e.g. columns 'Username' or 'Email', and 'Full Name').`,
         });
         setImporting(false);
         return;
@@ -729,7 +721,7 @@ export function SimpleHRConsole() {
                 Upload Candidates
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                Supported formats: <strong>.xlsx</strong>, <strong>.xls</strong>, or <strong>.csv</strong>. Automatically detects Google Sheets columns (<strong>Username</strong>, <strong>Full Name :</strong>, multi-tab sheets, etc.).
+                Supported formats: <strong>.xlsx</strong> or <strong>.csv</strong>. Automatically detects Google Sheets columns (<strong>Username</strong>, <strong>Full Name :</strong>, multi-tab sheets, etc.).
               </p>
             </div>
 
@@ -739,7 +731,7 @@ export function SimpleHRConsole() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".xlsx, .xls, .csv"
+                accept=".xlsx, .csv"
                 className="hidden"
                 disabled={importing}
                 onChange={(e) => {
