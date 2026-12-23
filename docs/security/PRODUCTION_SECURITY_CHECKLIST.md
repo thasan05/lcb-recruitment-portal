@@ -101,12 +101,13 @@ To ensure reliable delivery and protect the domain against email spoofing:
 
 ### Phase 5: Distributed Rate Limiting & Monitoring
 
-- [ ] **5.1 Upgrade to Redis-Backed Rate Limiting (Recommended for High Scale)**
+- [ ] **5.1 Share the Login Rate Limit Between Instances**
+  Run `supabase/migrations/20261222_login_attempts.sql`. Login attempts (5 / 15 min) are then counted in Supabase. Until then each instance counts on its own.
+- [ ] **5.2 Upgrade the Other Limits to Redis (Recommended for High Scale)**
   If deploying to multi-instance serverless environments, connect an Upstash Redis or Vercel KV instance to synchronize:
-  - Login attempts (5 / 15 min).
   - Candidate status lookups (60 / 15 min).
   - Email dispatch cooldowns (10s per candidate).
-- [ ] **5.2 Error Monitoring**
+- [ ] **5.3 Error Monitoring**
   Configure Sentry or Vercel Monitoring. Verify that:
   - Error logs **never** capture bearer tokens, candidate emails, or session secrets.
   - Generic user-facing error messages are displayed to clients.
@@ -130,3 +131,5 @@ To ensure reliable delivery and protect the domain against email spoofing:
      WHERE id = '<CANDIDATE_ID>';
      ```
   2. Re-send the updated notification email with the fresh token to the candidate.
+- [ ] **6.3 Replace Every Candidate Token**
+  Run `supabase/migrations/20261223_new_candidate_tokens.sql`, then send all candidates their new link: HR console, "Send All Emails", recipients "Unsent Only", template "New Status Link". Old links stop working at once.

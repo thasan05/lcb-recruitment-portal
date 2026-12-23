@@ -43,7 +43,7 @@ The **LCB Recruitment Portal** is a specialized recruitment platform designed fo
 * **Language:** TypeScript 5
 * **Styling:** Tailwind CSS 4, Custom Glassmorphism, CSS Tokens matching official LCB identity (`#040614` background, LinkedIn blue `#0A66C2`, cyan accents `#22D3EE`)
 * **Icons:** Lucide React
-* **Database & Auth:** Supabase (PostgreSQL, Row Level Security) with dual-mode in-memory local fallback for instant zero-config testing.
+* **Database & Auth:** Supabase (PostgreSQL, Row Level Security) with an in-memory store and sample data for local development.
 * **Deployment:** Vercel
 
 ---
@@ -67,16 +67,16 @@ Default `.env.local` contents:
 ```env
 NEXT_PUBLIC_APP_URL=http://localhost:3000
 
-# Supabase (Optional for local testing; portal runs with local fallback store if empty)
+# Supabase (Optional for local development, required in production)
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
 
-# HR Admin Credentials (Username & Password)
-ADMIN_USERNAME=admin
-ADMIN_EMAIL=hr@linkedincommunitybangladesh.com
-ADMIN_PASSWORD=lcb_recruitment_2026!
-ADMIN_SESSION_SECRET=lcb_dev_secret_session_key_2026_recruitment
+# HR Admin Credentials (choose your own; sign-in stays off until all three are set)
+ADMIN_USERNAME=
+ADMIN_PASSWORD=
+# At least 32 random characters: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+ADMIN_SESSION_SECRET=
 ```
 
 ### 3. Run Development Server
@@ -87,19 +87,14 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 
 ---
 
-## 🔑 Demo Access & Testing
+## 🔑 Sample Data
 
-The portal comes pre-seeded with realistic candidate profiles for testing:
+`npm run dev` without Supabase settings starts with five made-up candidates from `src/lib/db/sample-candidates.json`. They live in memory and get new private links on every start.
 
-### 1. Candidate Portal Links
-* **Tanvir Hasan (Interview Stage):** [http://localhost:3000/candidate/tok_lcb_tanvir_h_2026](http://localhost:3000/candidate/tok_lcb_tanvir_h_2026)
-* **Sadia Akter (Shortlisted):** [http://localhost:3000/candidate/tok_lcb_sadia_a_2026](http://localhost:3000/candidate/tok_lcb_sadia_a_2026)
-* **Rahim Ahmed (Selected):** [http://localhost:3000/candidate/tok_lcb_rahim_a_2026](http://localhost:3000/candidate/tok_lcb_rahim_a_2026)
+1. Open [http://localhost:3000](http://localhost:3000) and sign in with the username and password from your `.env.local`.
+2. Use the link icons next to a candidate's name to copy or open their status page.
 
-### 2. HR Admin Console
-* **URL:** [http://localhost:3000/admin](http://localhost:3000/admin)
-* **Email:** `hr@linkedincommunitybangladesh.com`
-* **Password:** `lcb_recruitment_2026!`
+Sample data never loads in production. Without Supabase, a production build reports that candidates could not be loaded.
 
 ---
 
@@ -109,8 +104,8 @@ When you are ready to connect a live Supabase project:
 
 1. Create a project at [supabase.com](https://supabase.com).
 2. Go to **SQL Editor** in your Supabase dashboard.
-3. Open [`supabase/migrations/20261001_initial_schema.sql`](./supabase/migrations/20261001_initial_schema.sql) and run the script.
-4. The migration script will automatically create:
+3. Run the scripts in [`supabase/migrations`](./supabase/migrations) one by one, in the order of their file names. `20261223_new_candidate_tokens.sql` replaces every candidate's private link, so read its header first. A new, empty database does not need it.
+4. The scripts create:
    - `candidates`
    - `interviews`
    - `candidate_updates`
@@ -118,7 +113,7 @@ When you are ready to connect a live Supabase project:
    - `activity_logs`
    - Triggers for `last_updated`
    - Indexes and Row Level Security (RLS) policies
-   - Seed data
+   - `login_attempts`, the shared login rate limit
 5. Copy your **Project URL** and **API Keys** from Supabase Settings $\rightarrow$ API into `.env.local` or your Vercel project environment variables:
    ```env
    NEXT_PUBLIC_SUPABASE_URL=https://your-project-id.supabase.co
@@ -145,9 +140,9 @@ Verify that all static and dynamic routes compile cleanly.
    - `ADMIN_PASSWORD` $\rightarrow$ A strong production password
    - `ADMIN_SESSION_SECRET` $\rightarrow$ A random 32+ character string
    - `ADMIN_EMAIL` (optional fallback) $\rightarrow$ Your HR admin email
-   - `NEXT_PUBLIC_SUPABASE_URL` (if using Supabase)
-   - `NEXT_PUBLIC_SUPABASE_ANON_KEY` (if using Supabase)
-   - `SUPABASE_SERVICE_ROLE_KEY` (if using Supabase)
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - `SUPABASE_SERVICE_ROLE_KEY`
 4. Deploy!
 
 ---

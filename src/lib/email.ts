@@ -78,14 +78,20 @@ export async function sendCandidateStatusEmail({
     }
   }
 
-  // Sanitize token: strictly alphanumeric, max 24 chars
-  const cleanToken = (secureToken || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
+  // Never send an email whose link cannot work
+  const cleanToken = (secureToken || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{24}$/.test(cleanToken)) {
+    return {
+      success: false,
+      error: 'Candidate has no valid private link.',
+    };
+  }
   const statusUrl = `${baseUrl.replace(/\/$/, '')}/status/${cleanToken}`;
 
   // Resolve active template based on templateType and candidateStatus
-  let resolvedType: 'decision_pending' | 'status_update' = 'decision_pending';
-  if (templateType === 'status_update') {
-    resolvedType = 'status_update';
+  let resolvedType: keyof typeof EMAIL_TEMPLATES = 'decision_pending';
+  if (templateType === 'status_update' || templateType === 'new_link') {
+    resolvedType = templateType;
   } else if (templateType === 'auto' || !templateType) {
     if (candidateStatus && candidateStatus !== 'decision_pending') {
       resolvedType = 'status_update';

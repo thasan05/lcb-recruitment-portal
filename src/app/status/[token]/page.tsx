@@ -1,6 +1,6 @@
-import { notFound, redirect } from 'next/navigation';
 import { getCandidateBySecureToken } from '@/lib/db';
 import { CandidateStatusCard } from '@/components/candidate/CandidateStatusCard';
+import { CandidatePublicView } from '@/types';
 import { Metadata } from 'next';
 
 export const dynamic = 'force-dynamic';
@@ -13,7 +13,7 @@ interface Props {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
-  const candidate = await getCandidateBySecureToken(token);
+  const candidate = await getCandidateBySecureToken(token).catch(() => null);
   if (!candidate) {
     return { title: 'Recruitment Status — LinkedIn Community Bangladesh' };
   }
@@ -29,10 +29,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function CandidateStatusPage({ params }: Props) {
   const { token } = await params;
-  const candidate = await getCandidateBySecureToken(token);
-
-  if (candidate && candidate.canonicalToken && (candidate.isLegacyToken || !/^[a-f0-9]{24}$/i.test(token))) {
-    redirect(`/status/${candidate.canonicalToken}`);
+  let candidate: CandidatePublicView | null = null;
+  let unavailable = false;
+  try {
+    candidate = await getCandidateBySecureToken(token);
+  } catch {
+    // The database did not answer. The link may well be fine, so do not call it invalid.
+    unavailable = true;
   }
 
   if (!candidate) {
@@ -46,9 +49,13 @@ export default async function CandidateStatusPage({ params }: Props) {
           <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto mb-4 text-2xl font-bold">
             !
           </div>
-          <h1 className="text-xl font-bold text-white mb-2">Invalid or Expired Link</h1>
+          <h1 className="text-xl font-bold text-white mb-2">
+            {unavailable ? 'Status Temporarily Unavailable' : 'Invalid or Expired Link'}
+          </h1>
           <p className="text-sm text-slate-400 mb-6 leading-relaxed">
-            We could not locate an active recruitment record with this secure link. Please check your email or contact the LCB HR team.
+            {unavailable
+              ? 'We could not load your recruitment status right now. Your link has not changed. Please try again in a few minutes.'
+              : 'We could not locate an active recruitment record with this secure link. Please check your most recent email from LCB or contact the LCB HR team.'}
           </p>
           <a
             href="mailto:linkedincommunitybangladesh@gmail.com"

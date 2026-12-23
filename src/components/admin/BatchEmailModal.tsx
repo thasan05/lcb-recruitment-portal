@@ -14,6 +14,7 @@ import {
   Loader2,
   StopCircle,
   Users,
+  Link2,
   Check,
 } from 'lucide-react';
 
@@ -21,7 +22,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   candidates: Candidate[];
-  onCandidateUpdated: (updatedId: string) => void;
+  onCandidateUpdated: (updatedId: string, secureToken?: string) => void;
 }
 
 interface DispatchLogItem {
@@ -68,8 +69,8 @@ export function BatchEmailModal({
   const pendingInTarget = targetList.filter((c) => c.status === 'decision_pending').length;
 
   const activeTemplate =
-    templateType === 'status_update'
-      ? EMAIL_TEMPLATES.status_update
+    templateType === 'status_update' || templateType === 'new_link'
+      ? EMAIL_TEMPLATES[templateType]
       : templateType === 'auto'
       ? {
           name: 'Smart Match Candidate Status (Recommended)',
@@ -133,7 +134,7 @@ export function BatchEmailModal({
 
         succ++;
         setSuccessCount(succ);
-        onCandidateUpdated(cand.id);
+        onCandidateUpdated(cand.id, data.candidate?.secure_token);
 
         setDispatchLogs((prev) =>
           prev.map((item) =>
@@ -347,6 +348,27 @@ export function BatchEmailModal({
                     </div>
                     <p className="text-[11px] text-slate-400 mt-1">
                       Welcome email containing private tracking link and review ongoing notice.
+                    </p>
+                  </button>
+
+                  {/* Option 4: New Status Link */}
+                  <button
+                    type="button"
+                    onClick={() => setTemplateType('new_link')}
+                    className={`sm:col-span-2 p-3.5 rounded-2xl border text-left transition-all ${
+                      templateType === 'new_link'
+                        ? 'border-blue-500 bg-blue-950/40 ring-1 ring-blue-500/50'
+                        : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Link2 className="h-4 w-4 text-cyan-400" />
+                      <span className="text-xs font-bold text-white">
+                        New Status Link
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Says the old link was replaced and gives the new one, without suggesting that a decision has changed. Use it after replacing all links.
                     </p>
                   </button>
                 </div>
