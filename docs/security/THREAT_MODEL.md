@@ -136,7 +136,7 @@ The LinkedIn Community Bangladesh (LCB) Recruitment Portal is a Next.js (App Rou
 #### 5.5 Denial of Service (DoS)
 - **Threat D1: HR Login Brute-Force & Credential Stuffing**
   - *Risk:* Attacker floods `/api/auth/login` to exhaust resources or guess passwords.
-  - *Mitigations Implemented:* In-memory IP rate limiter restricts login attempts to 5 attempts per 15 minutes with exponential cool-off.
+  - *Mitigations Implemented:* IP rate limiter restricts login attempts to 5 attempts per 15 minutes, counted in Supabase (`count_login_attempt`) and in memory when the database does not answer.
 - **Threat D2: Candidate Status Endpoint Flooding**
   - *Risk:* Attacker floods `/api/candidate/[token]` causing database exhaustion.
   - *Mitigations Implemented:* Rate limited to 60 requests per 15 minutes per IP; response cached at edge with `Cache-Control: no-store, private` to prevent stale caching.
@@ -160,7 +160,7 @@ The LinkedIn Community Bangladesh (LCB) Recruitment Portal is a Next.js (App Rou
 ### 6. Residual Risks & Operational Assumptions
 
 1. **In-Memory Rate Limiting:**
-   - *Observation:* The current rate limiters (`authRateLimiter`, `candidateRateLimiter`, `emailCooldown`) operate in-memory within each Node.js process. In multi-instance serverless deployments (e.g. Vercel with multiple lambdas), counters are per-container.
+   - *Observation:* The status lookup limiter and the email cooldown operate in-memory within each Node.js process. In multi-instance serverless deployments (e.g. Vercel with multiple lambdas), counters are per-container.
    - *Recommendation:* In high-traffic production environments, integrate an external Redis-backed rate limiter (e.g., Upstash Redis) to synchronize rate limits across distributed edge functions.
 2. **Database Migration Execution:**
    - *Observation:* Migration `supabase/migrations/20261010_security_hardening.sql` is committed to the repository and ready for application, but requires execution against the live Supabase SQL editor by the database administrator.

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkAdminAuth, verifyCsrfOrigin } from '@/lib/auth';
-import { getCandidateById, markEmailSent } from '@/lib/db';
+import { ensureCandidateToken, markEmailSent } from '@/lib/db';
 import { sendCandidateStatusEmail } from '@/lib/email';
 
 // Rate limiting for email dispatch (protects against quota exhaustion / accidental spamming)
@@ -41,7 +41,7 @@ export async function POST(
       return NextResponse.json({ error: 'Request body too large' }, { status: 413 });
     }
 
-    const candidate = await getCandidateById(id);
+    const candidate = await ensureCandidateToken(id);
     if (!candidate) {
       return NextResponse.json({ error: 'Candidate not found.' }, { status: 404 });
     }
@@ -63,7 +63,7 @@ export async function POST(
     const { templateType, subject, headline, customMessage } = body;
 
     // Validate inputs with length limits
-    const validTemplate = (['auto', 'decision_pending', 'status_update'].includes(templateType))
+    const validTemplate = (['auto', 'decision_pending', 'status_update', 'new_link'].includes(templateType))
       ? templateType
       : 'auto';
 
@@ -95,8 +95,8 @@ export async function POST(
     // Set cooldown timestamp
     emailSendCooldown.set(id, now);
 
-    // Mark email as sent in DB
-    const updated = await markEmailSent(candidate.id);
+    // Mark email as sent in DB, unless it was only simulated
+    const updated = result.simulated ? candidate : await markEmailSent(candidate.id);
 
     return NextResponse.json({
       success: true,

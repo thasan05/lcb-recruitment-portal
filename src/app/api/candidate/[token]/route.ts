@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getClientIp } from '@/lib/client-ip';
 import { getCandidateBySecureToken, isValidTokenFormat } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -9,14 +10,6 @@ export const fetchCache = 'force-no-store';
 const lookupAttempts = new Map<string, { count: number; resetAt: number }>();
 const MAX_LOOKUPS = 60; // 60 lookups per 15 minutes per IP
 const WINDOW_MS = 15 * 60 * 1000;
-
-function getClientIp(req: NextRequest): string {
-  return (
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    req.headers.get('x-real-ip') ||
-    'unknown'
-  );
-}
 
 function isRateLimited(ip: string): boolean {
   const now = Date.now();

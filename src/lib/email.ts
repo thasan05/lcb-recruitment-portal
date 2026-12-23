@@ -78,14 +78,20 @@ export async function sendCandidateStatusEmail({
     }
   }
 
-  // Sanitize token: strictly alphanumeric, max 24 chars
-  const cleanToken = (secureToken || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 24);
+  // Never send an email whose link cannot work
+  const cleanToken = (secureToken || '').trim().toLowerCase();
+  if (!/^[a-f0-9]{24}$/.test(cleanToken)) {
+    return {
+      success: false,
+      error: 'Candidate has no valid private link.',
+    };
+  }
   const statusUrl = `${baseUrl.replace(/\/$/, '')}/status/${cleanToken}`;
 
   // Resolve active template based on templateType and candidateStatus
-  let resolvedType: 'decision_pending' | 'status_update' = 'decision_pending';
-  if (templateType === 'status_update') {
-    resolvedType = 'status_update';
+  let resolvedType: keyof typeof EMAIL_TEMPLATES = 'decision_pending';
+  if (templateType === 'status_update' || templateType === 'new_link') {
+    resolvedType = templateType;
   } else if (templateType === 'auto' || !templateType) {
     if (candidateStatus && candidateStatus !== 'decision_pending') {
       resolvedType = 'status_update';
@@ -240,6 +246,14 @@ ${SENDER_EMAIL}
     gmailAppPassword ||
     (gmailClientId && gmailClientSecret && gmailRefreshToken)
   );
+
+  // Without a provider nothing can be sent. Saying it was would leave candidates waiting for an email.
+  if (!isConfigured && !forceTestMode && process.env.NODE_ENV === 'production') {
+    return {
+      success: false,
+      error: 'Email sending is not set up. Add RESEND_API_KEY or the Gmail settings in Vercel.',
+    };
+  }
 
   // Safe dev fallback if no provider credentials are set
   if (forceTestMode || !isConfigured) {

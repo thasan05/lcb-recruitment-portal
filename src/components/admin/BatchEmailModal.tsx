@@ -14,6 +14,7 @@ import {
   Loader2,
   StopCircle,
   Users,
+  Link2,
   Check,
 } from 'lucide-react';
 
@@ -21,14 +22,16 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   candidates: Candidate[];
-  onCandidateUpdated: (updatedId: string) => void;
+  /** The search the list is filtered by. Only candidates it finds get an email. */
+  search: string;
+  onCandidateUpdated: (updatedId: string, isSimulated: boolean, secureToken?: string) => void;
 }
 
 interface DispatchLogItem {
   id: string;
   name: string;
   email: string;
-  status: 'pending' | 'sending' | 'success' | 'error';
+  status: 'pending' | 'sending' | 'success' | 'simulated' | 'error';
   error?: string;
 }
 
@@ -36,6 +39,7 @@ export function BatchEmailModal({
   isOpen,
   onClose,
   candidates,
+  search,
   onCandidateUpdated,
 }: Props) {
   const unsentCount = candidates.filter((c) => !c.email_sent).length;
@@ -68,8 +72,8 @@ export function BatchEmailModal({
   const pendingInTarget = targetList.filter((c) => c.status === 'decision_pending').length;
 
   const activeTemplate =
-    templateType === 'status_update'
-      ? EMAIL_TEMPLATES.status_update
+    templateType === 'status_update' || templateType === 'new_link'
+      ? EMAIL_TEMPLATES[templateType]
       : templateType === 'auto'
       ? {
           name: 'Smart Match Candidate Status (Recommended)',
@@ -131,13 +135,13 @@ export function BatchEmailModal({
           throw new Error(data.error || 'Server dispatch error');
         }
 
-        succ++;
+        if (!data.simulated) succ++;
         setSuccessCount(succ);
-        onCandidateUpdated(cand.id);
+        onCandidateUpdated(cand.id, Boolean(data.simulated), data.candidate?.secure_token);
 
         setDispatchLogs((prev) =>
           prev.map((item) =>
-            item.id === cand.id ? { ...item, status: 'success' } : item
+            item.id === cand.id ? { ...item, status: data.simulated ? 'simulated' : 'success' } : item
           )
         );
       } catch (e: any) {
@@ -264,6 +268,12 @@ export function BatchEmailModal({
                   </button>
                 </div>
 
+                {search.trim() && (
+                  <p role="alert" className="mt-2.5 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+                    The list is filtered by &ldquo;{search.trim()}&rdquo;. Only candidates that match it get an email. Clear the search to reach everyone.
+                  </p>
+                )}
+
                 {/* Target Breakdown Stats */}
                 <div className="flex flex-wrap items-center gap-2.5 mt-2.5 px-3.5 py-2 rounded-xl bg-slate-900/60 border border-white/5 text-[11px] text-slate-400">
                   <span className="font-medium text-slate-300">Recipient Breakdown:</span>
@@ -347,6 +357,27 @@ export function BatchEmailModal({
                     </div>
                     <p className="text-[11px] text-slate-400 mt-1">
                       Welcome email containing private tracking link and review ongoing notice.
+                    </p>
+                  </button>
+
+                  {/* Option 4: New Status Link */}
+                  <button
+                    type="button"
+                    onClick={() => setTemplateType('new_link')}
+                    className={`sm:col-span-2 p-3.5 rounded-2xl border text-left transition-all ${
+                      templateType === 'new_link'
+                        ? 'border-blue-500 bg-blue-950/40 ring-1 ring-blue-500/50'
+                        : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <Link2 className="h-4 w-4 text-cyan-400" />
+                      <span className="text-xs font-bold text-white">
+                        New Status Link
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Says the old link was replaced and gives the new one, without suggesting that a decision has changed. Use it after replacing all links.
                     </p>
                   </button>
                 </div>
@@ -459,6 +490,11 @@ export function BatchEmailModal({
                         {log.status === 'success' && (
                           <span className="text-emerald-400 font-semibold text-[10px]">
                             Sent
+                          </span>
+                        )}
+                        {log.status === 'simulated' && (
+                          <span className="text-amber-300 font-semibold text-[10px]">
+                            Test mode, not sent
                           </span>
                         )}
                         {log.status === 'error' && (

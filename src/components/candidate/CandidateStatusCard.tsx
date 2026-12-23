@@ -25,9 +25,8 @@ export function CandidateStatusCard({ candidate }: Props) {
   React.useEffect(() => {
     const pathParts = typeof window !== 'undefined' ? window.location.pathname.split('/') : [];
     const tokenFromUrl = pathParts[pathParts.length - 1];
-    const targetToken = candidate.canonicalToken || tokenFromUrl;
-    if (targetToken && /^[a-f0-9]{12,64}$/i.test(targetToken)) {
-      fetch(`/api/candidate/${targetToken}?_t=${Date.now()}`, {
+    if (/^[a-f0-9]{24}$/i.test(tokenFromUrl)) {
+      fetch(`/api/candidate/${tokenFromUrl}?_t=${Date.now()}`, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' },
       })
@@ -45,7 +44,7 @@ export function CandidateStatusCard({ candidate }: Props) {
         })
         .catch(() => {});
     }
-  }, [candidate.canonicalToken]);
+  }, []);
 
   const effectiveStatus = normalizeCandidateStatus(liveCandidate.status);
   const meta = STATUS_CONFIG[effectiveStatus] || STATUS_CONFIG.decision_pending;
