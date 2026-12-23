@@ -53,6 +53,10 @@ export async function POST(request: NextRequest) {
 
     const result = await importCandidates(cleanRows);
 
+    if (result.inserted + result.updated === 0) {
+      return NextResponse.json({ error: 'Import failed: no candidate could be saved.' }, { status: 500 });
+    }
+
     return NextResponse.json({
       success: true,
       message: `Import completed: ${result.inserted} new candidate(s) created, ${result.updated} existing updated.`,

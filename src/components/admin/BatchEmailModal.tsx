@@ -21,7 +21,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   candidates: Candidate[];
-  onCandidateUpdated: (updatedId: string) => void;
+  onCandidateUpdated: (updatedId: string, secureToken?: string) => void;
 }
 
 interface DispatchLogItem {
@@ -133,7 +133,7 @@ export function BatchEmailModal({
 
         succ++;
         setSuccessCount(succ);
-        onCandidateUpdated(cand.id);
+        onCandidateUpdated(cand.id, data.candidate?.secure_token);
 
         setDispatchLogs((prev) =>
           prev.map((item) =>

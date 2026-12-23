@@ -10,7 +10,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   candidate: Candidate | null;
-  onEmailSent: (candidateId: string, isSimulated: boolean) => void;
+  onEmailSent: (candidateId: string, isSimulated: boolean, secureToken?: string) => void;
 }
 
 export function EmailComposeModal({ isOpen, onClose, candidate, onEmailSent }: Props) {
@@ -55,9 +55,9 @@ export function EmailComposeModal({ isOpen, onClose, candidate, onEmailSent }: P
   if (!isOpen || !candidate) return null;
 
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  // Use the canonical 24-character secure token
-  const cleanToken = (candidate.secure_token || '').trim().slice(0, 24);
-  const statusUrl = `${origin}/status/${cleanToken}`;
+  const statusUrl = candidate.secure_token
+    ? `${origin}/status/${candidate.secure_token}`
+    : '(a new private link is created when you send this email)';
   const statusMeta = STATUS_CONFIG[candidate.status] || STATUS_CONFIG.decision_pending;
 
   const handleSend = async () => {
@@ -80,7 +80,7 @@ export function EmailComposeModal({ isOpen, onClose, candidate, onEmailSent }: P
         throw new Error(data.error || 'Failed to dispatch email via Gmail');
       }
 
-      onEmailSent(candidate.id, Boolean(data.simulated));
+      onEmailSent(candidate.id, Boolean(data.simulated), data.candidate?.secure_token);
       onClose();
     } catch (err: any) {
       setError(err.message || 'Error occurred while sending email');
@@ -131,7 +131,7 @@ export function EmailComposeModal({ isOpen, onClose, candidate, onEmailSent }: P
             </div>
             <div className="flex items-center gap-1.5 text-cyan-400 font-mono text-[11px]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Token: {candidate.secure_token.slice(0, 14)}...</span>
+              <span>{candidate.secure_token ? `Token: ${candidate.secure_token.slice(0, 14)}...` : 'New link on send'}</span>
             </div>
           </div>
 
