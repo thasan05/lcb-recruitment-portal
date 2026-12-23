@@ -56,6 +56,19 @@ describe('Candidates in Supabase', () => {
     assert.equal(requests.at(-1).query.get('secure_token'), `eq.${TOKEN}`, 'Only an exact match is asked for');
   });
 
+  it('should count the 90 days of a link from the day the link was made', async () => {
+    const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+
+    respond = () => ({ body: [row({ created_at: daysAgo(120), token_created_at: daysAgo(1) })] });
+    assert.equal((await db.getCandidateBySecureToken(TOKEN)).is_expired, false, 'A new link for an older candidate works');
+
+    respond = () => ({ body: [row({ created_at: daysAgo(120), token_created_at: daysAgo(91) })] });
+    assert.equal((await db.getCandidateBySecureToken(TOKEN)).is_expired, true);
+
+    respond = () => ({ body: [row({ created_at: daysAgo(91), token_created_at: null })] });
+    assert.equal((await db.getCandidateBySecureToken(TOKEN)).is_expired, true, 'Links from before the date was recorded');
+  });
+
   it('should show no link for a missing or old-format token, and change nothing by reading it', async () => {
     for (const stored of [null, '', 'tok_lcb_sample_c_2026', TOKEN.toUpperCase(), TOKEN + TOKEN]) {
       respond = () => ({ body: [row({ secure_token: stored })] });

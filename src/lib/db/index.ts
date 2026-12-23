@@ -41,9 +41,16 @@ function readStoredToken(stored: unknown): string {
   return typeof stored === 'string' && /^[a-f0-9]{24}$/.test(stored) ? stored : '';
 }
 
-// Token lifetime is 90 days to protect resources and cycle boundaries
+// A private link works for 90 days from the day it was made
 export const TOKEN_EXPIRATION_DAYS = 90;
 export const TOKEN_EXPIRATION_MS = TOKEN_EXPIRATION_DAYS * 24 * 60 * 60 * 1000;
+
+/** When the link was made. Links from before that was recorded count from the day the candidate was added. */
+function linkMadeAt(row: Record<string, unknown>): string | undefined {
+  return (row.token_created_at ?? row.created_at ?? row.application_date ?? row.date_added ?? undefined) as
+    | string
+    | undefined;
+}
 
 export function isTokenExpired(createdAt?: string | null): boolean {
   if (!createdAt) return false;
@@ -211,9 +218,10 @@ export async function getCandidateBySecureToken(
     const nameVal = (raw.full_name ?? raw.name ?? 'Candidate') as string;
     const statusVal = (raw.status ?? 'decision_pending') as string;
     const updatedAtVal = (raw.last_updated ?? raw.updated_at ?? new Date().toISOString()) as string;
-    const expired = isTokenExpired(createdAt);
-    const expiredAt = createdAt
-      ? new Date(new Date(createdAt).getTime() + TOKEN_EXPIRATION_MS).toISOString()
+    const madeAt = linkMadeAt(raw);
+    const expired = isTokenExpired(madeAt);
+    const expiredAt = madeAt
+      ? new Date(new Date(madeAt).getTime() + TOKEN_EXPIRATION_MS).toISOString()
       : undefined;
 
     return {
