@@ -89,9 +89,9 @@ export async function sendCandidateStatusEmail({
   const statusUrl = `${baseUrl.replace(/\/$/, '')}/status/${cleanToken}`;
 
   // Resolve active template based on templateType and candidateStatus
-  let resolvedType: 'decision_pending' | 'status_update' = 'decision_pending';
-  if (templateType === 'status_update') {
-    resolvedType = 'status_update';
+  let resolvedType: keyof typeof EMAIL_TEMPLATES = 'decision_pending';
+  if (templateType === 'status_update' || templateType === 'new_link') {
+    resolvedType = templateType;
   } else if (templateType === 'auto' || !templateType) {
     if (candidateStatus && candidateStatus !== 'decision_pending') {
       resolvedType = 'status_update';

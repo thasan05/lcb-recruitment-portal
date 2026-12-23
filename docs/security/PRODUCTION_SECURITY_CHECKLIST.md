@@ -132,4 +132,4 @@ To ensure reliable delivery and protect the domain against email spoofing:
      ```
   2. Re-send the updated notification email with the fresh token to the candidate.
 - [ ] **6.3 Replace Every Candidate Token**
-  Run `supabase/migrations/20261223_new_candidate_tokens.sql`, then send all candidates their new link. Old links stop working at once.
+  Run `supabase/migrations/20261223_new_candidate_tokens.sql`, then send all candidates their new link: HR console, "Send All Emails", recipients "Unsent Only", template "New Status Link". Old links stop working at once.

@@ -63,7 +63,7 @@ export async function POST(
     const { templateType, subject, headline, customMessage } = body;
 
     // Validate inputs with length limits
-    const validTemplate = (['auto', 'decision_pending', 'status_update'].includes(templateType))
+    const validTemplate = (['auto', 'decision_pending', 'status_update', 'new_link'].includes(templateType))
       ? templateType
       : 'auto';
 
