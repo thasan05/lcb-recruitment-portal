@@ -11,19 +11,24 @@ interface Props {
   params: Promise<{ token: string }>;
 }
 
+// Private pages: keep them out of search engines even if a link is posted somewhere
+const robots = { index: false, follow: false };
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
   const candidate = await getCandidateBySecureToken(token).catch(() => null);
   if (!candidate) {
-    return { title: 'Recruitment Status — LinkedIn Community Bangladesh' };
+    return { title: 'Recruitment Status — LinkedIn Community Bangladesh', robots };
   }
   if (candidate.is_expired) {
     return {
       title: `Recruitment Notice (Expired) — ${candidate.name} | LCB`,
+      robots,
     };
   }
   return {
     title: `Recruitment Status — ${candidate.name} | LCB`,
+    robots,
   };
 }
 

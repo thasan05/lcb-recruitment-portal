@@ -43,6 +43,11 @@ export function SimpleHRConsole() {
 
   // Status changes tracking and save states
   const [unsavedStatusMap, setUnsavedStatusMap] = useState<Record<string, CandidateStatus>>({});
+  // The same map for code that runs after a request, when the state it started with may be out of date
+  const unsavedStatusRef = useRef(unsavedStatusMap);
+  useEffect(() => {
+    unsavedStatusRef.current = unsavedStatusMap;
+  }, [unsavedStatusMap]);
   const [savingIdMap, setSavingIdMap] = useState<Record<string, boolean>>({});
   const [savedSuccessIdMap, setSavedSuccessIdMap] = useState<Record<string, boolean>>({});
   const [isSavingAll, setIsSavingAll] = useState(false);
@@ -76,7 +81,11 @@ export function SimpleHRConsole() {
     setCandidateFormOpen(true);
   };
 
+  const dropUnsavedStatus = (id: string) =>
+    setUnsavedStatusMap((prev) => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== id)));
+
   const handleCandidateSaved = (saved: Candidate, isNew: boolean) => {
+    dropUnsavedStatus(saved.id); // the form saved the decision as well
     if (isNew) {
       setCandidates((prev) => [saved, ...prev]);
       setLastEmailToast(`✅ Successfully added candidate "${saved.name}".`);
@@ -90,21 +99,22 @@ export function SimpleHRConsole() {
   const handleCandidateDeleted = (id: string) => {
     const deleted = candidates.find((c) => c.id === id);
     setCandidates((prev) => prev.filter((c) => c.id !== id));
+    dropUnsavedStatus(id);
     if (deleted) {
       setLastEmailToast(`🗑️ Removed candidate "${deleted.name}".`);
       setTimeout(() => setLastEmailToast(null), 5000);
     }
   };
 
-  const handleBatchCandidateUpdated = (updatedId: string, secureToken?: string) => {
+  // A simulated email never left, so the candidate stays "Not Sent"
+  const handleBatchCandidateUpdated = (updatedId: string, isSimulated: boolean, secureToken?: string) => {
     setCandidates((prev) =>
       prev.map((c) =>
         c.id === updatedId
           ? {
               ...c,
               secure_token: secureToken || c.secure_token,
-              email_sent: true,
-              email_sent_at: new Date().toISOString(),
+              ...(isSimulated ? {} : { email_sent: true, email_sent_at: new Date().toISOString() }),
             }
           : c
       )
@@ -121,6 +131,7 @@ export function SimpleHRConsole() {
       const data = await res.json();
       if (res.ok) {
         setCandidates([]);
+        setUnsavedStatusMap({});
         setShowResetConfirm(false);
         setImportMessage(null);
         setLastEmailToast('Candidate database successfully reset. You can now import a fresh candidate batch.');
@@ -149,7 +160,13 @@ export function SimpleHRConsole() {
         }
         const data = await res.json();
         if (!ignore) {
-          if (data.candidates) setCandidates(data.candidates);
+          if (data.candidates) {
+            // Searching reloads the list. Keep showing decisions that are not saved yet.
+            const unsaved = unsavedStatusRef.current;
+            setCandidates(
+              data.candidates.map((c: Candidate) => (unsaved[c.id] ? { ...c, status: unsaved[c.id] } : c))
+            );
+          }
           setLoadFailed(!res.ok);
         }
       } catch (err) {
@@ -486,9 +503,9 @@ export function SimpleHRConsole() {
   };
 
   // Save single candidate status to database
-  const handleSaveSingleCandidate = async (id: string) => {
+  const handleSaveSingleCandidate = async (id: string): Promise<boolean> => {
     const candidate = candidates.find((c) => c.id === id);
-    if (!candidate) return;
+    if (!candidate) return false;
 
     setSavingIdMap((prev) => ({ ...prev, [id]: true }));
 
@@ -496,16 +513,13 @@ export function SimpleHRConsole() {
       const res = await fetch(`/api/admin/candidates/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: candidate.status,
-          name: candidate.name,
-          email: candidate.email,
-        }),
+        body: JSON.stringify({ status: candidate.status }),
       });
 
       if (!res.ok) {
         const errorData = await res.json();
         alert(`Failed to save candidate: ${errorData.error || 'Server error'}`);
+        return false;
       } else {
         const data = await res.json();
         if (data.candidate) {
@@ -513,12 +527,7 @@ export function SimpleHRConsole() {
             prev.map((c) => (c.id === id ? { ...c, ...data.candidate } : c))
           );
         }
-        // Remove from pending unsaved map
-        setUnsavedStatusMap((prev) => {
-          const next = { ...prev };
-          delete next[id];
-          return next;
-        });
+        dropUnsavedStatus(id);
         // Flash "Saved ✓" checkmark indicator for 3 seconds
         setSavedSuccessIdMap((prev) => ({ ...prev, [id]: true }));
         setTimeout(() => {
@@ -533,39 +542,31 @@ export function SimpleHRConsole() {
           `✅ Saved "${candidate.name}" as "${STATUS_CONFIG[candidate.status].label}". Candidate tracking link is live with this decision!`
         );
         setTimeout(() => setLastEmailToast(null), 5000);
+        return true;
       }
     } catch (err: unknown) {
       alert('Network error while saving candidate status: ' + (err instanceof Error ? err.message : String(err)));
+      return false;
     } finally {
       setSavingIdMap((prev) => ({ ...prev, [id]: false }));
     }
   };
 
   // Central Save All Candidates / Save All Changes
-  const handleSaveAllCandidates = async () => {
-    const unsavedIds = Object.keys(unsavedStatusMap);
-    // If there are specific unsaved candidates, update those; otherwise sync all candidates
-    const targetCandidates =
-      unsavedIds.length > 0
-        ? candidates.filter((c) => unsavedIds.includes(c.id))
-        : candidates;
+  const handleSaveAllCandidates = async (): Promise<boolean> => {
+    // Only what was changed here, also when a search is hiding it. Sending the whole list would
+    // put back older decisions over ones somebody else has saved since this page was opened.
+    const updates = Object.entries(unsavedStatusMap).map(([id, status]) => ({ id, status }));
 
-    if (targetCandidates.length === 0) {
+    if (updates.length === 0) {
       setLastEmailToast('All candidate decisions are already saved.');
       setTimeout(() => setLastEmailToast(null), 3000);
-      return;
+      return true;
     }
 
     setIsSavingAll(true);
 
     try {
-      const updates = targetCandidates.map((c) => ({
-        id: c.id,
-        status: c.status,
-        name: c.name,
-        email: c.email,
-      }));
-
       const res = await fetch('/api/admin/candidates', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -585,22 +586,25 @@ export function SimpleHRConsole() {
       }
 
       // Flash success badges
-      const successMap: Record<string, boolean> = {};
-      targetCandidates.forEach((c) => {
-        successMap[c.id] = true;
-      });
-      setSavedSuccessIdMap(successMap);
+      const savedIds: string[] = (data.candidates ?? []).map((c: Candidate) => c.id);
+      setSavedSuccessIdMap(Object.fromEntries(savedIds.map((id) => [id, true])));
       setTimeout(() => setSavedSuccessIdMap({}), 3000);
 
-      // Clear unsaved map
-      setUnsavedStatusMap({});
+      // A candidate somebody else deleted in the meantime can no longer be saved, so drop that change too
+      setUnsavedStatusMap((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([id, status]) => !updates.some((u) => u.id === id && u.status === status)))
+      );
 
+      const missing = updates.length - savedIds.length;
       setLastEmailToast(
-        `✅ Successfully saved ${targetCandidates.length} candidate(s) to the database! All tracking links are now synced.`
+        `✅ Saved ${savedIds.length} decision(s).` +
+          (missing > 0 ? ` ${missing} candidate(s) no longer exist and were skipped.` : '')
       );
       setTimeout(() => setLastEmailToast(null), 6000);
+      return true;
     } catch (err: unknown) {
       alert('Failed to save candidates: ' + (err instanceof Error ? err.message : String(err)));
+      return false;
     } finally {
       setIsSavingAll(false);
     }
@@ -608,41 +612,27 @@ export function SimpleHRConsole() {
 
   // Open batch email modal, saving any pending changes first
   const handleOpenBatchEmailModal = async () => {
-    if (Object.keys(unsavedStatusMap).length > 0) {
-      await handleSaveAllCandidates();
-    }
+    // An email must never go out for a decision that did not reach the database
+    if (Object.keys(unsavedStatusMap).length > 0 && !(await handleSaveAllCandidates())) return;
     setBatchEmailModalOpen(true);
   };
 
   // Open compose modal for a candidate, auto-saving pending changes for them first
   const handleOpenEmailModal = async (candidate: Candidate) => {
-    if (unsavedStatusMap[candidate.id]) {
-      await handleSaveSingleCandidate(candidate.id);
-    }
+    if (unsavedStatusMap[candidate.id] && !(await handleSaveSingleCandidate(candidate.id))) return;
     setSelectedCandidateForEmail(candidate);
     setEmailModalOpen(true);
   };
 
   // Callback when email is successfully sent
   const handleEmailSent = (candidateId: string, isSimulated: boolean, secureToken?: string) => {
-    setCandidates((prev) =>
-      prev.map((c) =>
-        c.id === candidateId
-          ? {
-              ...c,
-              secure_token: secureToken || c.secure_token,
-              email_sent: true,
-              email_sent_at: new Date().toISOString(),
-            }
-          : c
-      )
-    );
+    handleBatchCandidateUpdated(candidateId, isSimulated, secureToken);
 
     const cand = candidates.find((c) => c.id === candidateId);
     if (cand) {
       setLastEmailToast(
         isSimulated
-          ? `[Dev Mode] Email simulated for ${cand.name} (${cand.email}). Token link logged to console.`
+          ? `Test mode: no email was sent to ${cand.name} (${cand.email}).`
           : `✅ Official recruitment email dispatched to ${cand.name}! (Replies to: linkedincommunitybangladesh@gmail.com)`
       );
       setTimeout(() => setLastEmailToast(null), 6000);
@@ -770,7 +760,7 @@ export function SimpleHRConsole() {
                 </h2>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-blue-500/10 border border-blue-500/25 text-cyan-300">
                   <Clock className="h-3 w-3 text-cyan-400" />
-                  <span>30-Day Auto-Expiry Active</span>
+                  <span>Links work for 90 days</span>
                 </span>
                 {unsavedCount > 0 && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 border border-amber-500/40 text-amber-300 animate-pulse">
@@ -820,7 +810,7 @@ export function SimpleHRConsole() {
                     ? 'bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-bold shadow-amber-500/25 ring-2 ring-amber-300 animate-pulse'
                     : 'border border-cyan-500/40 bg-cyan-950/40 text-cyan-300 hover:bg-cyan-900/50 hover:border-cyan-400'
                 }`}
-                title="Save all candidate decisions and statuses to the database"
+                title="Save the decisions you changed on this page"
               >
                 {isSavingAll ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-300" />
@@ -1129,7 +1119,17 @@ export function SimpleHRConsole() {
             </h3>
 
             <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
-              This will permanently delete all <strong>{candidates.length}</strong> candidate record(s) from the portal and invalidate their private tracking links.
+              This will permanently delete{' '}
+              {search.trim() ? (
+                <>
+                  <strong>every candidate in the database</strong>, not only the {candidates.length} your search is showing,
+                </>
+              ) : (
+                <>
+                  all <strong>{candidates.length}</strong> candidate record(s) from the portal
+                </>
+              )}{' '}
+              and invalidate their private tracking links. It cannot be undone.
             </p>
 
             <p className="text-xs text-slate-400 mt-2.5 leading-relaxed bg-rose-500/10 border border-rose-500/20 p-3 rounded-xl">
@@ -1195,6 +1195,7 @@ export function SimpleHRConsole() {
           isOpen={batchEmailModalOpen}
           onClose={() => setBatchEmailModalOpen(false)}
           candidates={candidates}
+          search={search}
           onCandidateUpdated={handleBatchCandidateUpdated}
         />
       )}

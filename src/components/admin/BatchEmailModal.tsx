@@ -22,14 +22,16 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   candidates: Candidate[];
-  onCandidateUpdated: (updatedId: string, secureToken?: string) => void;
+  /** The search the list is filtered by. Only candidates it finds get an email. */
+  search: string;
+  onCandidateUpdated: (updatedId: string, isSimulated: boolean, secureToken?: string) => void;
 }
 
 interface DispatchLogItem {
   id: string;
   name: string;
   email: string;
-  status: 'pending' | 'sending' | 'success' | 'error';
+  status: 'pending' | 'sending' | 'success' | 'simulated' | 'error';
   error?: string;
 }
 
@@ -37,6 +39,7 @@ export function BatchEmailModal({
   isOpen,
   onClose,
   candidates,
+  search,
   onCandidateUpdated,
 }: Props) {
   const unsentCount = candidates.filter((c) => !c.email_sent).length;
@@ -132,13 +135,13 @@ export function BatchEmailModal({
           throw new Error(data.error || 'Server dispatch error');
         }
 
-        succ++;
+        if (!data.simulated) succ++;
         setSuccessCount(succ);
-        onCandidateUpdated(cand.id, data.candidate?.secure_token);
+        onCandidateUpdated(cand.id, Boolean(data.simulated), data.candidate?.secure_token);
 
         setDispatchLogs((prev) =>
           prev.map((item) =>
-            item.id === cand.id ? { ...item, status: 'success' } : item
+            item.id === cand.id ? { ...item, status: data.simulated ? 'simulated' : 'success' } : item
           )
         );
       } catch (e: any) {
@@ -264,6 +267,12 @@ export function BatchEmailModal({
                     </p>
                   </button>
                 </div>
+
+                {search.trim() && (
+                  <p role="alert" className="mt-2.5 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
+                    The list is filtered by &ldquo;{search.trim()}&rdquo;. Only candidates that match it get an email. Clear the search to reach everyone.
+                  </p>
+                )}
 
                 {/* Target Breakdown Stats */}
                 <div className="flex flex-wrap items-center gap-2.5 mt-2.5 px-3.5 py-2 rounded-xl bg-slate-900/60 border border-white/5 text-[11px] text-slate-400">
@@ -481,6 +490,11 @@ export function BatchEmailModal({
                         {log.status === 'success' && (
                           <span className="text-emerald-400 font-semibold text-[10px]">
                             Sent
+                          </span>
+                        )}
+                        {log.status === 'simulated' && (
+                          <span className="text-amber-300 font-semibold text-[10px]">
+                            Test mode, not sent
                           </span>
                         )}
                         {log.status === 'error' && (

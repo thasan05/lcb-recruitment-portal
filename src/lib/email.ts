@@ -247,6 +247,14 @@ ${SENDER_EMAIL}
     (gmailClientId && gmailClientSecret && gmailRefreshToken)
   );
 
+  // Without a provider nothing can be sent. Saying it was would leave candidates waiting for an email.
+  if (!isConfigured && !forceTestMode && process.env.NODE_ENV === 'production') {
+    return {
+      success: false,
+      error: 'Email sending is not set up. Add RESEND_API_KEY or the Gmail settings in Vercel.',
+    };
+  }
+
   // Safe dev fallback if no provider credentials are set
   if (forceTestMode || !isConfigured) {
     return {

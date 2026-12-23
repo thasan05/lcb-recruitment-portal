@@ -16,14 +16,14 @@ Ensure the following variables are securely configured in your production hostin
   ```bash
   openssl rand -hex 32
   ```
-  Set this as `SESSION_SECRET` in production.
+  Set this as `ADMIN_SESSION_SECRET` in production.
 
 - [ ] **1.2 Configure Strong HR Administrator Password**
   Generate an unguessable password for the HR admin console:
   ```bash
   openssl rand -base64 24
   ```
-  Set this as `HR_ADMIN_PASSWORD`. Confirm that legacy defaults (`admin` / `lcb_recruitment_2026!`) are completely omitted.
+  Set this as `ADMIN_PASSWORD`. Confirm that legacy defaults (`admin` / `lcb_recruitment_2026!`) are completely omitted.
 
 - [ ] **1.3 Secure Supabase API Keys**
   - Set `NEXT_PUBLIC_SUPABASE_URL` to your production Supabase project URL (`https://<project-ref>.supabase.co`).
@@ -32,7 +32,7 @@ Ensure the following variables are securely configured in your production hostin
 
 - [ ] **1.4 Configure Resend Production API Key**
   - Set `RESEND_API_KEY` to your active Resend API key.
-  - Set `EMAIL_FROM` to an authorized domain email (e.g., `HR Team <hr@community.linkedinbangladesh.org>`).
+  - Set `RESEND_FROM` to an authorized domain email (e.g., `HR Team <hr@community.linkedinbangladesh.org>`).
 
 ---
 
@@ -118,7 +118,7 @@ To ensure reliable delivery and protect the domain against email spoofing:
 
 - [ ] **6.1 Invalidate All Active HR Admin Sessions**
   In the event of suspected session compromise:
-  1. Rotate `SESSION_SECRET` in environment variables.
+  1. Rotate `ADMIN_SESSION_SECRET` in environment variables.
   2. Redeploy the application.
   *Result:* All existing HMAC session tokens immediately fail signature verification.
 - [ ] **6.2 Invalidate an Individual Candidate Token**

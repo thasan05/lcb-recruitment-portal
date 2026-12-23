@@ -95,8 +95,8 @@ export async function POST(
     // Set cooldown timestamp
     emailSendCooldown.set(id, now);
 
-    // Mark email as sent in DB
-    const updated = await markEmailSent(candidate.id);
+    // Mark email as sent in DB, unless it was only simulated
+    const updated = result.simulated ? candidate : await markEmailSent(candidate.id);
 
     return NextResponse.json({
       success: true,
